@@ -1,0 +1,29 @@
+[project]
+name = "pachelbel"
+version = "0.1.0"
+description = "Singing string-board classifier: 64 fretted strings on a square soundboard tuned to D major"
+readme = "README.md"
+authors = [
+    { name = "DanielDuP", email = "54242914+DanielDuP@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "jax>=0.12.0.1",
+    "numpy>=2.5.4",
+    "scikit-learn>=1.9.1",
+]
+
+[project.scripts]
+pachelbel = "pachelbel:main"
+
+[build-system]
+requires = ["uv_build>=0.9.26,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+exclude-newer = "7 days"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
