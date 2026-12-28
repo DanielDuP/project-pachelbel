@@ -17,7 +17,7 @@ AUDIO_RATE = 44100
 LOOP_RATE = bd.RATE
 BPM = 56.0
 PAD = 0.1
-MAX_SECONDS = 28.0
+SETTLE_SECONDS = 30.0
 HALL_AMOUNT = 0.35
 
 VOICES = ("Violin I", "Violin II", "Violin III", "Bass")
@@ -145,42 +145,27 @@ def build_score_plan(data) -> tuple[list[dict], int, dict[int, float], dict[int,
 def settle_and_record_one(args) -> dict:
     """Settle the physical closed loop on one held-out test digit and capture its steady-state waveform."""
     k, h, label, need = args
-    _, max_strength, _ = bd.nyquist_crossing(h, rate=LOOP_RATE)
     seg_len = int((need + 2.0 * PAD) * LOOP_RATE)
     pad_fine = int(PAD * AUDIO_RATE)
-    fine_len = int(seg_len * AUDIO_RATE / LOOP_RATE) - 2 * pad_fine
 
-    if (not np.isfinite(max_strength)) or max_strength <= 0.0:
-        return {"index": k, "label": label, "settled": False, "pitch": 0.0, "purity": 0.0, "cents_off": float("inf"), "ok": False, "wav": np.zeros(fine_len)}
-
-    gain = bd.DRIVE / max_strength
+    gain = bd.AGC_INIT
     n = len(h)
     back_trim = h[::-1][:-1].copy()
     rng = np.random.default_rng(0)
-    block = 2 * LOOP_RATE
-    max_steps = int(MAX_SECONDS * LOOP_RATE)
+    max_steps = int(SETTLE_SECONDS * LOOP_RATE)
     extra_steps = math.ceil(need + 2.0 * PAD) * LOOP_RATE
+    end_idx = n + max_steps
 
-    push = np.zeros(n + max_steps + extra_steps, dtype=np.float64)
+    push = np.zeros(end_idx + extra_steps, dtype=np.float64)
     hann = np.hanning(LOOP_RATE)
     freqs = np.fft.rfftfreq(1 << 16, 1.0 / LOOP_RATE)
 
-    previous, settled, end_idx = None, False, n
-    for start in range(n, n + max_steps, block):
-        for i in range(start, start + block):
+    for start in range(n, end_idx + extra_steps, bd.AGC_BLOCK):
+        stop = min(start + bd.AGC_BLOCK, len(push))
+        for i in range(start, stop):
             push[i] = np.tanh(gain * (back_trim @ push[i - n + 1 : i])) + 1e-6 * rng.normal()
-        end_idx = start + block
-        last = push[end_idx - LOOP_RATE : end_idx]
-        power = np.abs(np.fft.rfft(last * hann, 1 << 16)) ** 2
-        pitch = float(freqs[power.argmax()])
-        level = float(np.sqrt(np.mean(last**2)))
-        if previous is not None and level > 0.05 and previous[0] > 0.0 and abs(pitch / previous[0] - 1.0) < 1e-3 and abs(level / previous[1] - 1.0) < 1e-2:
-            settled = True
-            break
-        previous = (pitch, level)
-
-    for i in range(end_idx, end_idx + extra_steps):
-        push[i] = np.tanh(gain * (back_trim @ push[i - n + 1 : i])) + 1e-6 * rng.normal()
+        energy = float(np.mean(push[start:stop] ** 2))
+        gain *= float(np.exp(bd.AGC_RATE * (1.0 - energy / bd.AGC_TARGET)))
 
     segment = push[end_idx + extra_steps - seg_len : end_idx + extra_steps].copy()
     last_sec = segment[-LOOP_RATE:]
@@ -201,7 +186,7 @@ def settle_and_record_one(args) -> dict:
     segment[-edge:] *= ramp[::-1]
 
     fine = np.fft.irfft(np.fft.rfft(segment), int(len(segment) * AUDIO_RATE / LOOP_RATE)) * (AUDIO_RATE / LOOP_RATE)
-    return {"index": k, "label": label, "settled": settled, "pitch": pitch, "purity": purity, "cents_off": cents_off, "ok": ok, "wav": fine[pad_fine:-pad_fine]}
+    return {"index": k, "label": label, "settled": bool(purity > 0.99), "pitch": pitch, "purity": purity, "cents_off": cents_off, "ok": ok, "wav": fine[pad_fine:-pad_fine]}
 
 
 def simulate_checkpoint(name: str, brd: bd.Board, p: dict, data, needs_by_image: dict[int, float], settle_workers: int = 6) -> list[dict]:

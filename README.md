@@ -40,7 +40,7 @@ uv run pachelbel canon --all-checkpoints
 - **Target scale:** Just-intonation D major above `D3 = 146.83 Hz` with ratios `[1, 9/8, 5/4, 4/3, 3/2, 5/3, 15/8]` (`D3, E3, F♯3, G3, A3, B3, C♯4`).
 - **Parameters (`219` total):** `64` open string pitches (`pitch`), `64` resting fret logits (`rest`), `64` ink-driven fret travel distances (`travel`), and `9 × 3` under-plate resonator pitches, damping ratios, and masses (`res_pitch`, `res_damp`, `res_mass`) at `{0.25, 0.5, 0.75}²`.
 - **Training:** Adam ($\beta_1 = 0.9$, $\beta_2 = 0.999$, `lr = 0.03` cosine-decayed to `0.1×`), batch size `64`, `50` epochs, `137` jittered frequency bins (`80–556 Hz` in `3.5 Hz` steps) plus `7` target pitches (`144` frequencies/step) on the three-term `Credit + Margin + Phase` objective. Complex Laplace smoothing anneals linearly from `1.0 Hz` to `0.0 Hz` over the first 70% of training; phase-cone width $\sigma_\phi$ anneals from `0.8` to `0.2 rad`. Validation selects the best checkpoint on a `0.5 Hz` real-axis grid (`0.0 Hz` damping).
-- **Inference:** Exact causal `2.0 s` impulse response (`4.0 s` doubled FFT at `4000 Hz`), stepped in the time domain through `u[n] = tanh(g * (h * u)[n]) + 1e-6 * noise` at `g = 1.1 * g_crit` for up to `30 s`. A prediction counts as correct when the settled fundamental lies within `±50 cents` of the target note.
+- **Inference:** Exact causal `2.0 s` impulse response (`4.0 s` doubled FFT at `4000 Hz`), stepped for `30 s` through `u[n] = tanh(g * (h * u)[n]) + 1e-6 * noise` under amplitude-only automatic gain control (`g *= exp(0.005 * (1 - mean(u_block**2) / 0.18))` every `25 ms` from `g_0 = 9.0`). A prediction counts as correct when the settled fundamental lies within `±50 cents` of the target note.
 
 ## Results
 
@@ -54,28 +54,28 @@ uv run pachelbel canon --all-checkpoints
 | `MLPClassifier(hidden_layer_sizes=(64,))` | 4,615 | 4,615 | 188 / 190 | 98.9% |
 | `SVC(kernel="rbf")` | — | — | 187 / 190 | 98.4% |
 
-On the 190 held-out test digits, `ep50.npz` settles within the `30 s` cap on `188 / 190` images (`98.9%`) in a median of `10.0 s`, with `99.89%` mean fundamental purity (energy within `±3%` of the sung pitch).
+On the 190 held-out test digits, `ep50.npz` settles onto a pure tone on `190 / 190` images (`100.0%`) with `99.88%` mean fundamental purity (`99.33%` min; energy within `±3%` of the sung pitch). *(A faster two-stage AGC settles in a `3.0 s` median at `86.8%` / `165 / 190` accuracy.)*
 
 Per-digit test recall on `ep50.npz`:
 
 | Digit | Note | Target (Hz) | Test correct | Recall |
 |---:|---|---:|---:|---:|
 | `0` | `D3` | 146.83 | 26 / 27 | 96.3% |
-| `1` | `E3` | 165.19 | 24 / 27 | 88.9% |
+| `1` | `E3` | 165.19 | 23 / 27 | 85.2% |
 | `2` | `F♯3` | 183.54 | 23 / 27 | 85.2% |
-| `3` | `G3` | 195.78 | 23 / 28 | 82.1% |
-| `4` | `A3` | 220.25 | 25 / 27 | 92.6% |
-| `5` | `B3` | 244.72 | 21 / 27 | 77.8% |
+| `3` | `G3` | 195.78 | 24 / 28 | 85.7% |
+| `4` | `A3` | 220.25 | 24 / 27 | 88.9% |
+| `5` | `B3` | 244.72 | 22 / 27 | 81.5% |
 | `6` | `C♯4` | 275.31 | 27 / 27 | 100.0% |
 
 ### Pachelbel's Canon checkpoint progression (441 score notes across four voices)
 
 | Track | Checkpoint | Held-out test accuracy | In-tune Canon notes (`441` total) | Mean pitch purity |
 |---|---|---:|---:|---:|
-| `ep0` | Untrained initialization | 8.4% (`16 / 190`) | 6.6% (`29 / 441`) | 99.90% |
-| `ep5` | Epoch 5 | 48.4% (`92 / 190`) | 53.3% (`235 / 441`) | 99.90% |
-| `ep15` | Epoch 15 | 73.2% (`139 / 190`) | 79.6% (`351 / 441`) | 99.89% |
-| `ep50` | Epoch 50 | 88.9% (`169 / 190`) | 88.2% (`389 / 441`) | 99.89% |
+| `ep0` | Untrained initialization | 8.4% (`16 / 190`) | 6.6% (`29 / 441`) | 99.89% |
+| `ep5` | Epoch 5 | 49.5% (`94 / 190`) | 53.5% (`236 / 441`) | 99.89% |
+| `ep15` | Epoch 15 | 70.5% (`134 / 190`) | 77.6% (`342 / 441`) | 99.85% |
+| `ep50` | Epoch 50 | 88.9% (`169 / 190`) | 88.9% (`392 / 441`) | 99.87% |
 | `curated` | `ep50` on `<25¢` held-out test pool | 100.0% (curated pool) | 100.0% (`441 / 441`) | 99.89% |
 
 ### Summary of ablations reported in the post

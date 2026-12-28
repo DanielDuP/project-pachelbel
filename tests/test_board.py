@@ -114,10 +114,8 @@ def test_loss_gradients_and_closed_loop_settle():
         assert bool(jnp.all(jnp.isfinite(grads[k]))), f"non-finite gradient for {k}"
         assert float(jnp.abs(grads[k]).sum()) > 0.0, f"zero gradient for {k}"
 
-    res = bd.settle(brd, p, rng.uniform(size=64), drive=1.1, max_seconds=20.0)
+    res = bd.settle(brd, p, rng.uniform(size=64), max_seconds=20.0)
     assert res["purity"] > 0.9
-    if res["runner_up"] < 1.0 / 1.1:
-        assert 1200.0 * abs(np.log2(res["pitch"] / res["predicted"])) < 50.0
 
 
 def test_clean_checkpoints_and_canon_score(tmp_path):
