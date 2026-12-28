@@ -125,3 +125,7 @@ The repository ships only the final 219-parameter model and three-term objective
 - `src/pachelbel/score.py` — LilyPond parser and 441-note event generator for Pachelbel's Canon in D.
 - `src/pachelbel/canon.py` — Stereo four-voice Canon synthesizer, octave board-size resampler, and checkpoint mixer.
 - `checkpoints/` — Pretrained 219-parameter weights (`ep0.npz`, `ep5.npz`, `ep15.npz`, `ep50.npz`).
+
+## License
+
+Released under the [MIT License](LICENSE).
