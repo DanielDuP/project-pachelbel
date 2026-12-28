@@ -3,6 +3,8 @@ name = "pachelbel"
 version = "0.1.0"
 description = "Singing string-board classifier: 64 fretted strings on a square soundboard tuned to D major"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "DanielDuP", email = "54242914+DanielDuP@users.noreply.github.com" }
 ]
