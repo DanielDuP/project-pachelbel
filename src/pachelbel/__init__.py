@@ -52,7 +52,7 @@ def main() -> None:
             f"test={res['correct']}/{res['images']} ({acc:.1f}%) | "
             f"settled={res['settled']}/{res['images']} | "
             f"purity={100.0 * res['mean_purity']:.2f}% | "
-            f"median_settle={res['median_seconds_to_settle']:.1f}s"
+            f"duration={res['seconds']:.1f}s"
         )
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)

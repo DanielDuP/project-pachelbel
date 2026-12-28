@@ -10,7 +10,7 @@ saturating feedback loop at `TAP = (0.31, 0.43)`:
     Y_tt(w; x) = -i w * (G'_tt - G'_ta K (I_64 + G'_aa K)^-1 G'_at)
     L(w; x)    = A(w) * Y_tt(w; x)
 
-Closing the loop in the time domain at `g = 1.1 * g_crit` via `u(t) = tanh(g * (h * u)(t))`
+Closing the loop in the time domain with automatic gain control via `u(t) = tanh(g(t) * (h * u)(t))`
 settles onto a single self-sustained note in just-intonation D major (D3..C#4).
 """
 
@@ -49,7 +49,10 @@ FOCUS = 16.0  # inverse temperature beta in softmax / logsumexp / softplus margi
 WIDTH = 0.5  # semitone half-width (50 cents) of the Credit pitch bell
 MARGIN = 1.15  # target-over-rival gain margin
 CENTS = 50.0  # classification tolerance around target pitch, cents
-DRIVE = 1.1  # closed-loop drive multiple above critical threshold g_crit
+AGC_INIT = 9.0  # initial loop gain (below oscillation threshold across inputs)
+AGC_RATE = 0.005  # log-gain update rate per 25 ms block (5 s thermal time constant)
+AGC_TARGET = 0.18  # target mean-square output (~1.1x critical gain at steady state)
+AGC_BLOCK = 100  # samples per gain update (25 ms at 4000 Hz)
 RATE = 4000  # closed-loop time-stepping sample rate, Hz
 SPAN = 2.0  # causal impulse-response duration kept after doubled-FFT unwrap, seconds
 TINY = 1e-300
@@ -236,73 +239,53 @@ def impulse_response(
     return out[0] if single else out
 
 
-def nyquist_crossing(h: np.ndarray, rate: int = RATE, min_hz: float = 20.0, pad_factor: int = 8) -> tuple[float, float, float]:
-    """Dominant zero-phase crossing of impulse response `h`: `(best_hz, best_strength, runner_up_ratio)`."""
-    pad = pad_factor * len(h)
-    fine = np.fft.rfftfreq(pad, 1 / rate)
-    mask = fine > min_hz
-    spec = np.conj(np.fft.rfft(h, pad))[mask]
-    freq, strength = map(np.asarray, in_step(spec, fine[mask]))
-    order = np.argsort(-strength)
-    best = int(order[0])
-    best_strength = float(strength[best])
-    runner_up = float(strength[order[1]] / best_strength) if len(order) > 1 and best_strength > 0 else 0.0
-    return float(freq[best]), best_strength, runner_up
-
-
 def settle_from_impulse(
     h: np.ndarray,
-    drive: float = DRIVE,
     max_seconds: float = 30.0,
     seed: int = 0,
     rate: int = RATE,
 ) -> dict:
-    """Step `u[i] = tanh(gain * (h * u)[i]) + 1e-6 * noise` in 2 s blocks until pitch and RMS stabilize."""
+    """Step `u[i] = tanh(gain * (h * u)[i]) + 1e-6 * noise` under amplitude-only automatic gain control."""
     n = len(h)
-    pred, max_strength, runner_up = nyquist_crossing(h, rate=rate)
-    gain = drive / max_strength
-
-    back = h[::-1].copy()
+    gain = AGC_INIT
+    back = h[::-1][:-1].copy()
     rng = np.random.default_rng(seed)
-    block = 2 * rate
     push = np.zeros(n + int(max_seconds * rate))
-    previous, out = None, None
-    for start in range(n, len(push), block):
-        for i in range(start, start + block):
-            push[i] = np.tanh(gain * (back[:-1] @ push[i - n + 1 : i])) + 1e-6 * rng.normal()
-        last = push[start + block - rate : start + block]
-        power = np.abs(np.fft.rfft(last * np.hanning(rate), 1 << 16)) ** 2
-        f = np.fft.rfftfreq(1 << 16, 1 / rate)
-        pitch, level = f[power.argmax()], np.sqrt(np.mean(last**2))
-        out = {
-            "pitch": float(pitch),
-            "purity": float(power[np.abs(f / pitch - 1) < 0.03].sum() / power.sum()),
-            "seconds": (start + block - n) / rate,
-            "settled": False,
-            "predicted": pred,
-            "runner_up": runner_up,
-            "gain": float(gain),
-        }
-        if previous and level > 0.05 and abs(pitch / previous[0] - 1) < 1e-3 and abs(level / previous[1] - 1) < 1e-2:
-            out["settled"] = True
-            break
-        previous = (pitch, level)
-    return out
+    for start in range(n, len(push), AGC_BLOCK):
+        end = min(start + AGC_BLOCK, len(push))
+        for i in range(start, end):
+            push[i] = np.tanh(gain * (back @ push[i - n + 1 : i])) + 1e-6 * rng.normal()
+        energy = float(np.mean(push[start:end] ** 2))
+        gain *= float(np.exp(AGC_RATE * (1.0 - energy / AGC_TARGET)))
+
+    last = push[-rate:]
+    power = np.abs(np.fft.rfft(last * np.hanning(rate), 1 << 16)) ** 2
+    f = np.fft.rfftfreq(1 << 16, 1 / rate)
+    pitch = float(f[power.argmax()])
+    level = float(np.sqrt(np.mean(last**2)))
+    purity = float(power[np.abs(f / pitch - 1) < 0.03].sum() / power.sum())
+    return {
+        "pitch": pitch,
+        "purity": purity,
+        "seconds": float(max_seconds),
+        "settled": bool(level > 0.05 and purity > 0.99),
+        "gain": float(gain),
+    }
 
 
-def settle(brd: Board, p: dict, image, drive: float = DRIVE, max_seconds: float = 30.0, seed: int = 0) -> dict:
-    """Close the saturating feedback loop on one image and step until steady state."""
+def settle(brd: Board, p: dict, image, max_seconds: float = 30.0, seed: int = 0) -> dict:
+    """Close the saturating feedback loop on one image and step under automatic gain control."""
     h = impulse_response(brd, p, image)
-    return settle_from_impulse(h, drive=drive, max_seconds=max_seconds, seed=seed)
+    return settle_from_impulse(h, max_seconds=max_seconds, seed=seed)
 
 
-def evaluate(brd: Board, p: dict, images, labels, drive: float = DRIVE, max_seconds: float = 30.0, settle_workers: int = 6) -> dict:
+def evaluate(brd: Board, p: dict, images, labels, max_seconds: float = 30.0, settle_workers: int = 6) -> dict:
     """Settle the physical closed loop on every image and compute accuracy, settling, and purity metrics."""
     impulses = impulse_response(brd, p, images)
 
     def run_one(args):
         k, h, label = args
-        row = settle_from_impulse(h, drive=drive, max_seconds=max_seconds)
+        row = settle_from_impulse(h, max_seconds=max_seconds)
         label_int = int(label)
         cents_off = abs(1200.0 * np.log2(row["pitch"] / NOTES_HZ[label_int]))
         row.update(label=label_int, test_index=k, correct=bool(cents_off < CENTS), cents_off=round(float(cents_off), 1))
@@ -326,11 +309,10 @@ def evaluate(brd: Board, p: dict, images, labels, drive: float = DRIVE, max_seco
         "images": len(rows),
         "parameters": PARAM_COUNT,
         "resonators": N_RESONATORS,
-        "drive": drive,
+        "seconds": max_seconds,
         "correct": int(sum(r["correct"] for r in rows)),
         "settled": int(sum(r["settled"] for r in rows)),
         "mean_purity": float(np.mean([r["purity"] for r in rows])),
-        "median_seconds_to_settle": float(np.median([r["seconds"] for r in rows])),
         "per_digit": per_digit,
         "rows": rows,
     }
